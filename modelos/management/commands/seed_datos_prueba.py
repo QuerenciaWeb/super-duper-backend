@@ -1,9 +1,11 @@
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
+from django.apps import apps
 from django.contrib.auth.hashers import make_password
 from django.core.management.base import BaseCommand
-from django.db import transaction
+from django.core.management.color import no_style
+from django.db import connection, transaction
 
 from modelos.models import (
     Administrador,
@@ -24,8 +26,17 @@ from modelos.models import (
 class Command(BaseCommand):
     help = "Carga datos realistas de prueba (30 pedidos, facturas multi-fecha, inventario y menú) de forma idempotente."
 
+    def _sincronizar_secuencias(self):
+        modelos_app = list(apps.get_app_config("modelos").get_models())
+        sentencias = connection.ops.sequence_reset_sql(no_style(), modelos_app)
+        if sentencias:
+            with connection.cursor() as cursor:
+                for sql in sentencias:
+                    cursor.execute(sql)
+
     def handle(self, *args, **options):
         with transaction.atomic():
+            self._sincronizar_secuencias()
             usuario = (
                 Usuario.objects.filter(tipo_usuario="administrador").first()
                 or Usuario.objects.first()
