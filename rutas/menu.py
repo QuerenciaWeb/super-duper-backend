@@ -16,12 +16,12 @@ def verificar_admin(request):
 @menu_router.get("/platos", response=List[ProductoResponse], auth=AuthBearer())
 def listar_menu(request):
     # Solo retorna los que NO son insumos (Platos Preparados)
-    return [formatear_producto(p) for p in Producto.objects.filter(es_insumo=False).order_by("nombre")]
+    return [formatear_producto(p) for p in Producto.objects.filter(es_insumo=False, eliminado=False).order_by("nombre")]
 
 @menu_router.get("/insumos", response=List[ProductoResponse], auth=AuthBearer())
 def listar_insumos_para_menu(request):
     """Retorna los productos de inventario (insumos) disponibles para asociar a un plato y descontar de stock"""
-    return [formatear_producto(p) for p in Producto.objects.filter(es_insumo=True).order_by("nombre")]
+    return [formatear_producto(p) for p in Producto.objects.filter(es_insumo=True, eliminado=False).order_by("nombre")]
 
 @menu_router.post("/platos", response=ProductoResponse, auth=AuthBearer())
 def agregar_plato(request, datos: ProductoCreate):
@@ -55,7 +55,7 @@ def editar_plato(request, id: str, datos: ProductoUpdate):
     verificar_admin(request)
     try:
         # Asegurarnos de que existe y es plato
-        p = Producto.objects.get(dni_producto=id, es_insumo=False)
+        p = Producto.objects.get(dni_producto=id, es_insumo=False, eliminado=False)
         prod = actualizar_producto(id, datos)
         return formatear_producto(prod)
     except Producto.DoesNotExist:
@@ -69,7 +69,9 @@ def editar_plato(request, id: str, datos: ProductoUpdate):
 def eliminar_plato(request, id: str):
     verificar_admin(request)
     try:
-        Producto.objects.get(dni_producto=id, es_insumo=False).delete()
+        producto = Producto.objects.get(dni_producto=id, es_insumo=False, eliminado=False)
+        producto.eliminado = True
+        producto.save(update_fields=["eliminado"])
         return {"success": True}
     except Producto.DoesNotExist:
         raise HttpError(404, "Plato no encontrado")

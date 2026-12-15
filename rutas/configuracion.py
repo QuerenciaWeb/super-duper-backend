@@ -36,12 +36,12 @@ class ReporteItem(Schema):
 def obtener_metricas(request):
     verificar_admin(request)
     
-    ventas_sum = Factura.objects.aggregate(total=Sum('total'))['total'] or 0
+    ventas_sum = Factura.objects.filter(eliminado=False).aggregate(total=Sum('total'))['total'] or 0
     total_pedidos = Pedido.objects.count()
-    facturas_count = Factura.objects.count()
-    productos_insumos = Producto.objects.filter(es_insumo=True).count()
-    stock_bajo_count = Producto.objects.filter(es_insumo=True, stock__lt=10).count()
-    platos_menu = Producto.objects.filter(es_insumo=False).count()
+    facturas_count = Factura.objects.filter(eliminado=False).count()
+    productos_insumos = Producto.objects.filter(es_insumo=True, eliminado=False).count()
+    stock_bajo_count = Producto.objects.filter(es_insumo=True, eliminado=False, stock__lt=10).count()
+    platos_menu = Producto.objects.filter(es_insumo=False, eliminado=False).count()
     usuarios_count = Usuario.objects.count()
     
     return {
@@ -93,15 +93,15 @@ def exportar_reporte_general(request):
     ws_resumen.append([f"Generado por: {nombre_usuario}"])
     ws_resumen.append([])
     
-    ventas_sum = Factura.objects.aggregate(total=Sum('total'))['total'] or 0
+    ventas_sum = Factura.objects.filter(eliminado=False).aggregate(total=Sum('total'))['total'] or 0
     kpis = [
         ["Indicador / Métrica", "Valor"],
         ["Total Ventas Facturadas ($)", float(ventas_sum)],
         ["Total de Pedidos Registrados", Pedido.objects.count()],
-        ["Total Facturas Emitidas", Factura.objects.count()],
-        ["Total Insumos en Inventario", Producto.objects.filter(es_insumo=True).count()],
-        ["Insumos con Stock Bajo (<10)", Producto.objects.filter(es_insumo=True, stock__lt=10).count()],
-        ["Total Platos en el Menú", Producto.objects.filter(es_insumo=False).count()],
+        ["Total Facturas Emitidas", Factura.objects.filter(eliminado=False).count()],
+        ["Total Insumos en Inventario", Producto.objects.filter(es_insumo=True, eliminado=False).count()],
+        ["Insumos con Stock Bajo (<10)", Producto.objects.filter(es_insumo=True, eliminado=False, stock__lt=10).count()],
+        ["Total Platos en el Menú", Producto.objects.filter(es_insumo=False, eliminado=False).count()],
         ["Usuarios Registrados en Sistema", Usuario.objects.count()]
     ]
     for row in kpis:
@@ -122,7 +122,7 @@ def exportar_reporte_general(request):
         cell.fill = header_fill
         cell.font = header_font
         
-    for p in Producto.objects.filter(es_insumo=True).order_by("nombre"):
+    for p in Producto.objects.filter(es_insumo=True, eliminado=False).order_by("nombre"):
         cat_nom = p.categoria.nombre if p.categoria else "Sin categoría"
         estado = "⚠️ CRÍTICO" if p.stock <= 5 else ("⚠️ BAJO" if p.stock < 10 else "NORMAL")
         ws_inv.append([p.dni_producto, p.nombre, cat_nom, p.stock, estado])
@@ -134,7 +134,7 @@ def exportar_reporte_general(request):
         cell.fill = header_fill
         cell.font = header_font
         
-    for p in Producto.objects.filter(es_insumo=False).order_by("nombre"):
+    for p in Producto.objects.filter(es_insumo=False, eliminado=False).order_by("nombre"):
         cat_nom = p.categoria.nombre if p.categoria else "Sin categoría"
         ing_list = [f"{rec.insumo.nombre} (x{rec.cantidad})" for rec in p.ingredientes_receta.all()]
         ing_str = ", ".join(ing_list) if ing_list else "Sin insumos registrados"
@@ -147,7 +147,7 @@ def exportar_reporte_general(request):
         cell.fill = header_fill
         cell.font = header_font
         
-    for f in Factura.objects.all().order_by("-fecha", "-idFactura"):
+    for f in Factura.objects.filter(eliminado=False).order_by("-fecha", "-idFactura"):
         num = f.numero_factura or f"FAC-{f.idFactura}"
         cliente = f.razon_social or "Consumidor Final"
         ws_fac.append([num, str(f.fecha), cliente, f.metodo_pago or "Efectivo", float(f.subtotal), float(f.iva), float(f.total)])

@@ -9,7 +9,7 @@ https://docs.djangoproject.com/en/6.0/topics/settings/
 For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.0/ref/settings/
 """
-import dj_database_url
+
 from pathlib import Path
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -23,17 +23,11 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = 'django-insecure-%y&hx!k=wfm*m87sg7tr5zjj-nj1p-s@3o-@-&@97y0nbg5h+z'
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = False
+DEBUG = True
 
-ALLOWED_HOSTS = ['super-duper-backend-pvrx.onrender.com', # URL de Render
-                 'tu-frontend.vercel.app', # URL de tu frontend en Vercel
-                 'localhost',
-                 '127.0.0.1']
+ALLOWED_HOSTS = []
 
-CORS_ALLOWED_ORIGINS = [
-    "https://tu-frontend.vercel.app", # URL de tu frontend en Vercel
-    "http://localhost:5173", # Para pruebas locales
-]
+
 # Application definition
 
 INSTALLED_APPS = [
@@ -83,19 +77,25 @@ WSGI_APPLICATION = 'core.wsgi.application'
 
 import os
 
-import os
-import dj_database_url
-from dotenv import load_dotenv
-
-load_dotenv()
+DB_USER = os.getenv("DB_USER", "postgres")
+DB_PASSWORD = os.getenv("DB_PASSWORD", "carlos")
+DB_HOST = os.getenv("DB_HOST", "localhost")
+DB_PORT = os.getenv("DB_PORT", "5432")
+DB_NAME = os.getenv("DB_NAME", "proyecto_querencia")
 
 DATABASES = {
-    'default': dj_database_url.config(
-        default=os.environ.get('DATABASE_URL')
-    )
+    'default': {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': DB_NAME,
+        'USER': DB_USER,
+        'PASSWORD': DB_PASSWORD,
+        'HOST': DB_HOST,
+        'PORT': DB_PORT,
+    }
 }
 
 CORS_ALLOW_ALL_ORIGINS = True
+CORS_EXPOSE_HEADERS = ["Content-Disposition"]
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 

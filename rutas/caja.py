@@ -1,5 +1,6 @@
 from ninja import Router
-from typing import List
+from typing import List, Optional
+from django.db import transaction
 from django.utils import timezone
 from datetime import timedelta
 from ninja.errors import HttpError
@@ -14,14 +15,18 @@ from esquemas.caja import (
 from crud.caja import (
     crear_pedido_crud, formatear_pedido_response, 
     enviar_pedido_proveedor, generar_factura_pedido,
-    generar_pdf_factura
+    generar_pdf_factura, devolver_stock_detalle,
 )
+from crud.inventario import formatear_producto
 
 caja_router = Router()
 
 @caja_router.get("/productos", response=List[ProductoResponse], auth=AuthBearer())
 def listar_productos(request):
-    return Producto.objects.filter(es_insumo=False)
+    productos = Producto.objects.filter(
+        es_insumo=False, eliminado=False
+    ).prefetch_related("ingredientes_receta__insumo").order_by("nombre")
+    return [formatear_producto(producto) for producto in productos]
 
 @caja_router.post("/pedidos", response=PedidoResponse, auth=AuthBearer())
 def crear_pedido(request, datos: PedidoCreate):
@@ -192,19 +197,26 @@ def cancelar_pedido(request, pedido_id: int):
     if request.auth.tipo_usuario != 'administrador':
         raise HttpError(403, "Solo administradores")
         
-    try:
-        pedido = Pedido.objects.get(idPedido=pedido_id)
-        # Devolver el stock
-        for det in pedido.detalles.all():
-            det.producto.stock += det.cantidad
-            det.producto.save()
-            
-        pedido.estado = "Cancelado"
-        pedido.delete()
-        pedido.save()
-        return {"message": "Pedido cancelado y eliminado lógicamente de forma correcta, stock devuelto."}
-    except Pedido.DoesNotExist:
-        raise HttpError(404, "Pedido no encontrado")
+    with transaction.atomic():
+        try:
+            pedido = Pedido.objects.select_for_update().get(idPedido=pedido_id)
+        except Pedido.DoesNotExist:
+            raise HttpError(404, "Pedido no encontrado")
+
+        if pedido.estado != "Cancelado" and pedido.facturas.filter(eliminado=False).exists():
+            raise HttpError(409, "No se puede cancelar un pedido que ya tiene una factura generada.")
+
+        try:
+            if pedido.estado != "Cancelado":
+                for detalle in pedido.detalles.select_related("producto").all():
+                    devolver_stock_detalle(detalle)
+
+                pedido.estado = "Cancelado"
+                pedido.save(update_fields=["estado"])
+        except ValueError as error:
+            raise HttpError(400, str(error))
+
+    return {"message": "Pedido cancelado correctamente y stock devuelto."}
 
 @caja_router.post("/pedidos/{pedido_id}/enviar-proveedor", auth=AuthBearer())
 def enviar_a_proveedor(request, pedido_id: int):
@@ -229,6 +241,11 @@ def generar_factura(request, pedido_id: int):
         pedido = Pedido.objects.get(idPedido=pedido_id)
         if pedido.estado not in ["Completado", "Pagado"]:
             raise HttpError(400, "El pedido debe estar pagado para poder generar la factura.")
+        if (
+            pedido.facturas.filter(eliminado=True).exists()
+            and not pedido.facturas.filter(eliminado=False).exists()
+        ):
+            raise HttpError(409, "La factura de este pedido está en la papelera. Restáurala para continuar.")
             
         factura = generar_factura_pedido(pedido_id)
         
@@ -242,16 +259,36 @@ def generar_factura(request, pedido_id: int):
         raise HttpError(404, "Pedido no encontrado")
 
 @caja_router.get("/pedidos/{pedido_id}/pdf", auth=AuthBearer())
-def descargar_pdf_por_pedido(request, pedido_id: int):
+def descargar_pdf_por_pedido(
+    request,
+    pedido_id: int,
+    empresa: Optional[str] = None,
+    lema: Optional[str] = None,
+    nit_empresa: Optional[str] = None,
+    direccion_empresa: Optional[str] = None,
+    correo_empresa: Optional[str] = None,
+    telefono_empresa: Optional[str] = None,
+    web_empresa: Optional[str] = None,
+):
     try:
         pedido = Pedido.objects.get(idPedido=pedido_id)
-        factura = pedido.facturas.first()
+        factura = pedido.facturas.filter(eliminado=False).first()
         if not factura:
             raise HttpError(404, "El pedido aún no tiene factura generada")
-            
-        buffer = generar_pdf_factura(factura.idFactura)
-        response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
-        response['Content-Disposition'] = f'attachment; filename="factura_pedido_{pedido_id}.pdf"'
+
+        negocio_info = {
+            "nombreComercial": empresa,
+            "lema": lema,
+            "nit": nit_empresa,
+            "direccionOrigen": direccion_empresa,
+            "correo": correo_empresa,
+            "telefono": telefono_empresa,
+            "web": web_empresa,
+        }
+        buffer = generar_pdf_factura(factura.idFactura, negocio_info=negocio_info)
+        codigo_archivo = (factura.numero_factura or f"pedido_{pedido_id}").replace(" ", "_")
+        response = HttpResponse(buffer.getvalue(), content_type="application/pdf")
+        response["Content-Disposition"] = f'attachment; filename="Factura_{codigo_archivo}.pdf"'
         return response
     except Pedido.DoesNotExist:
         raise HttpError(404, "Pedido no encontrado")
@@ -259,7 +296,7 @@ def descargar_pdf_por_pedido(request, pedido_id: int):
 @caja_router.get("/reporte-ventas", auth=AuthBearer())
 def reporte_ventas(request):
     fecha_inicio = timezone.now().date() - timedelta(days=30)
-    facturas = Factura.objects.filter(fecha__gte=fecha_inicio)
+    facturas = Factura.objects.filter(fecha__gte=fecha_inicio, eliminado=False)
     
     total_ventas = sum(f.total for f in facturas)
     return {

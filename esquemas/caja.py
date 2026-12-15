@@ -65,6 +65,7 @@ class PedidoResponse(Schema):
     usuario_id: str
     total: float
     detalles: List[DetallePedidoResponse]
+    factura_generada: bool
     wompi_transaction_id: Optional[str] = None
     wompi_payment_url: Optional[str] = None
 

@@ -9,6 +9,7 @@ from rutas.inventario import inventario_router
 from rutas.menu import menu_router
 from rutas.facturacion import facturacion_router
 from rutas.configuracion import configuracion_router
+from rutas.papelera import papelera_router
 
 api = NinjaAPI(
     title="Proyecto Querencia API",
@@ -25,6 +26,7 @@ api.add_router("/inventario", inventario_router)
 api.add_router("/menu", menu_router)
 api.add_router("/facturacion", facturacion_router)
 api.add_router("/configuracion", configuracion_router)
+api.add_router("/papelera", papelera_router)
 
 urlpatterns = [
     path("admin/", admin.site.urls),

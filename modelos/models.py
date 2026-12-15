@@ -1,94 +1,12 @@
 import uuid
 from django.db import models
 from django.core.mail import send_mail
-from django.utils import timezone
 
 
 # ============================================================
-# Clases Base para Borrado Lógico (Soft Delete)
+# Modelo existente: TokenInvitacion (se conserva sin cambios)
 # ============================================================
-class SoftDeleteQuerySet(models.QuerySet):
-    def delete(self):
-        """Borrado lógico en bloque para querysets."""
-        return self.update(activo=False, fecha_eliminacion=timezone.now())
-
-    def hard_delete(self):
-        """Borrado físico real de los registros."""
-        return super().delete()
-
-    def activos(self):
-        """Filtra solo los registros activos."""
-        return self.filter(activo=True)
-
-    def eliminados(self):
-        """Filtra solo los registros borrados lógicamente."""
-        return self.filter(activo=False)
-
-    def restaurar(self):
-        """Restaura en bloque los registros borrados lógicamente."""
-        return self.update(activo=True, fecha_eliminacion=None)
-
-
-class SoftDeleteManager(models.Manager):
-    def __init__(self, include_deleted=False, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.include_deleted = include_deleted
-
-    def get_queryset(self):
-        qs = SoftDeleteQuerySet(self.model, using=self._db)
-        if not self.include_deleted:
-            return qs.filter(activo=True)
-        return qs
-
-    def todos(self):
-        """Retorna todos los registros, activos e inactivos."""
-        return SoftDeleteQuerySet(self.model, using=self._db)
-
-    def eliminados(self):
-        """Retorna solo los registros eliminados lógicamente."""
-        return SoftDeleteQuerySet(self.model, using=self._db).filter(activo=False)
-
-
-class SoftDeleteModel(models.Model):
-    """
-    Modelo abstracto base que implementa borrado lógico en lugar de físico.
-    """
-    activo = models.BooleanField(default=True, db_index=True, verbose_name="Activo / No Eliminado")
-    fecha_eliminacion = models.DateTimeField(null=True, blank=True, verbose_name="Fecha de Eliminación Lógica")
-
-    objects = SoftDeleteManager()
-    all_objects = SoftDeleteManager(include_deleted=True)
-
-    class Meta:
-        abstract = True
-
-    def delete(self, using=None, keep_parents=False):
-        """Realiza el borrado lógico marcando activo=False y registrando la fecha."""
-        self.activo = False
-        self.fecha_eliminacion = timezone.now()
-        if self.pk:
-            self.save(update_fields=['activo', 'fecha_eliminacion'])
-        else:
-            self.save()
-
-    def hard_delete(self, using=None, keep_parents=False):
-        """Elimina físicamente el registro de la base de datos."""
-        super().delete(using=using, keep_parents=keep_parents)
-
-    def restaurar(self):
-        """Restaura un registro borrado lógicamente."""
-        self.activo = True
-        self.fecha_eliminacion = None
-        if self.pk:
-            self.save(update_fields=['activo', 'fecha_eliminacion'])
-        else:
-            self.save()
-
-
-# ============================================================
-# Modelo existente: TokenInvitacion
-# ============================================================
-class TokenInvitacion(SoftDeleteModel):
+class TokenInvitacion(models.Model):
     correo_destino = models.EmailField(max_length=100)
     token = models.CharField(max_length=100, unique=True, default=uuid.uuid4)
     tipo_usuario = models.CharField(max_length=20, default='normal') # 'administrador' | 'normal'
@@ -134,9 +52,9 @@ class TokenInvitacion(SoftDeleteModel):
 
 
 # ============================================================
-# Usuario
+# Usuario (ya existía — se cambia db_table a 'Usuario')
 # ============================================================
-class Usuario(SoftDeleteModel):
+class Usuario(models.Model):
     dni = models.CharField(primary_key=True, max_length=20, verbose_name="DNI del Usuario")
     nombre = models.CharField(max_length=100)
     correo = models.EmailField(unique=True, max_length=100)
@@ -156,14 +74,6 @@ class Usuario(SoftDeleteModel):
         verbose_name = 'Usuario'
         verbose_name_plural = 'Usuarios'
 
-    def delete(self, using=None, keep_parents=False):
-        super().delete(using=using, keep_parents=keep_parents)
-        # Propagar borrado lógico a perfiles relacionados
-        if hasattr(self, 'administrador') and self.administrador:
-            self.administrador.delete()
-        if hasattr(self, 'invitado') and self.invitado:
-            self.invitado.delete()
-
     def __str__(self):
         return f"{self.nombre} ({self.correo})"
 
@@ -171,7 +81,7 @@ class Usuario(SoftDeleteModel):
 # ============================================================
 # Administrador
 # ============================================================
-class Administrador(SoftDeleteModel):
+class Administrador(models.Model):
     usuario = models.OneToOneField(
         Usuario,
         on_delete=models.CASCADE,
@@ -190,7 +100,7 @@ class Administrador(SoftDeleteModel):
 # ============================================================
 # Invitado (para usuarios de tipo normal)
 # ============================================================
-class Invitado(SoftDeleteModel):
+class Invitado(models.Model):
     usuario = models.OneToOneField(
         Usuario,
         on_delete=models.CASCADE,
@@ -209,7 +119,7 @@ class Invitado(SoftDeleteModel):
 # ============================================================
 # Categoria
 # ============================================================
-class Categoria(SoftDeleteModel):
+class Categoria(models.Model):
     codigo = models.CharField(primary_key=True, max_length=50, verbose_name="Código de Categoría")
     nombre = models.CharField(max_length=100)
     descripcion = models.TextField(blank=True, default='')
@@ -226,11 +136,12 @@ class Categoria(SoftDeleteModel):
 # ============================================================
 # Proveedor
 # ============================================================
-class Proveedor(SoftDeleteModel):
+class Proveedor(models.Model):
     nit = models.CharField(primary_key=True, max_length=50, verbose_name="NIT del Proveedor")
     nombre = models.CharField(max_length=100)
     telefono = models.CharField(max_length=20)
     correo = models.EmailField(max_length=100)
+    eliminado = models.BooleanField(default=False)
 
     class Meta:
         db_table = 'Proveedor'
@@ -244,13 +155,14 @@ class Proveedor(SoftDeleteModel):
 # ============================================================
 # Producto (FK → Categoria)
 # ============================================================
-class Producto(SoftDeleteModel):
+class Producto(models.Model):
     dni_producto = models.CharField(primary_key=True, max_length=50, verbose_name="DNI del Producto")
     nombre = models.CharField(max_length=100)
     descripcion = models.TextField(blank=True, default='')
     precio = models.DecimalField(max_digits=10, decimal_places=2, default=0) # Ahora por defecto es 0 para insumos
     stock = models.IntegerField(default=0)
     es_insumo = models.BooleanField(default=True) # Diferenciar entre materia prima y platos del menú
+    eliminado = models.BooleanField(default=False)
     categoria = models.ForeignKey(
         Categoria,
         on_delete=models.SET_NULL,
@@ -264,15 +176,10 @@ class Producto(SoftDeleteModel):
         verbose_name = 'Producto'
         verbose_name_plural = 'Productos'
 
-    def delete(self, using=None, keep_parents=False):
-        super().delete(using=using, keep_parents=keep_parents)
-        # Propagar borrado lógico a ingredientes asociados a recetas
-        self.ingredientes_receta.all().delete()
-
     def save(self, *args, **kwargs):
         super().save(*args, **kwargs)
         # Check stock and create notification if it drops below threshold (e.g. 10)
-        if self.activo and self.stock < 10:
+        if self.stock < 10:
             import datetime
             Notificacion.objects.get_or_create(
                 mensaje=f"Alerta de Stock Bajo: El producto/insumo {self.nombre} (DNI: {self.dni_producto}) tiene un stock de {self.stock}.",
@@ -286,7 +193,7 @@ class Producto(SoftDeleteModel):
 # ============================================================
 # RecetaInsumo (Relación Plato <-> Insumos de Inventario descontados)
 # ============================================================
-class RecetaInsumo(SoftDeleteModel):
+class RecetaInsumo(models.Model):
     id = models.AutoField(primary_key=True)
     plato = models.ForeignKey(
         Producto,
@@ -312,7 +219,7 @@ class RecetaInsumo(SoftDeleteModel):
 # ============================================================
 # EntradaProducto (FK → Proveedor, FK → Producto)
 # ============================================================
-class EntradaProducto(SoftDeleteModel):
+class EntradaProducto(models.Model):
     idEntrada = models.AutoField(primary_key=True)
     proveedor = models.ForeignKey(
         Proveedor,
@@ -331,6 +238,9 @@ class EntradaProducto(SoftDeleteModel):
 
     class Meta:
         db_table = 'EntradaProducto'
+
+    class Meta:
+        db_table = 'EntradaProducto'
         verbose_name = 'Entrada de Producto'
         verbose_name_plural = 'Entradas de Productos'
 
@@ -341,7 +251,7 @@ class EntradaProducto(SoftDeleteModel):
 # ============================================================
 # Pedido (FK → Usuario)
 # ============================================================
-class Pedido(SoftDeleteModel):
+class Pedido(models.Model):
     idPedido = models.AutoField(primary_key=True)
     fecha = models.DateField()
     estado = models.CharField(max_length=50)
@@ -362,10 +272,6 @@ class Pedido(SoftDeleteModel):
         verbose_name = 'Pedido'
         verbose_name_plural = 'Pedidos'
 
-    def delete(self, using=None, keep_parents=False):
-        super().delete(using=using, keep_parents=keep_parents)
-        self.detalles.all().delete()
-
     def __str__(self):
         return f"Pedido #{self.idPedido} - {self.estado}"
 
@@ -373,10 +279,11 @@ class Pedido(SoftDeleteModel):
 # ============================================================
 # DetallePedido (FK → Pedido, FK → Producto)
 # ============================================================
-class DetallePedido(SoftDeleteModel):
+class DetallePedido(models.Model):
     idDetalle = models.AutoField(primary_key=True)
     cantidad = models.IntegerField()
     subtotal = models.DecimalField(max_digits=10, decimal_places=2)
+    consumos_insumos = models.JSONField(default=list, blank=True)
     cliente = models.CharField(max_length=100)
     cedulaCliente = models.BigIntegerField()
     pedido = models.ForeignKey(
@@ -400,9 +307,45 @@ class DetallePedido(SoftDeleteModel):
 
 
 # ============================================================
+# MovimientoInventario (salidas y devoluciones de pedidos)
+# ============================================================
+class MovimientoInventario(models.Model):
+    class Tipo(models.TextChoices):
+        SALIDA = "salida", "Salida"
+        DEVOLUCION = "devolucion", "Devolución"
+
+    idMovimiento = models.AutoField(primary_key=True)
+    producto = models.ForeignKey(
+        Producto,
+        on_delete=models.PROTECT,
+        related_name="movimientos_inventario"
+    )
+    pedido = models.ForeignKey(
+        Pedido,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="movimientos_inventario"
+    )
+    tipo = models.CharField(max_length=20, choices=Tipo.choices)
+    cantidad = models.PositiveIntegerField()
+    fecha = models.DateTimeField(auto_now_add=True)
+    motivo = models.CharField(max_length=100)
+
+    class Meta:
+        db_table = "MovimientoInventario"
+        ordering = ["-fecha", "-idMovimiento"]
+        verbose_name = "Movimiento de Inventario"
+        verbose_name_plural = "Movimientos de Inventario"
+
+    def __str__(self):
+        return f"{self.get_tipo_display()} de {self.producto.nombre} x{self.cantidad}"
+
+
+# ============================================================
 # Inventario (FK → EntradaProducto, FK → Producto, FK → Pedido)
 # ============================================================
-class Inventario(SoftDeleteModel):
+class Inventario(models.Model):
     idInventario = models.AutoField(primary_key=True)
     entradaDeProducto = models.ForeignKey(
         EntradaProducto,
@@ -434,9 +377,10 @@ class Inventario(SoftDeleteModel):
 # ============================================================
 # Factura (FK → Pedido)
 # ============================================================
-class Factura(SoftDeleteModel):
+class Factura(models.Model):
     idFactura = models.AutoField(primary_key=True)
     numero_factura = models.CharField(max_length=50, unique=True, null=True, blank=True)
+    eliminado = models.BooleanField(default=False)
     fecha = models.DateField(auto_now_add=True)
     nit_cliente = models.CharField(max_length=50, blank=True, null=True)
     razon_social = models.CharField(max_length=200, blank=True, null=True)
@@ -464,7 +408,7 @@ class Factura(SoftDeleteModel):
 # ============================================================
 # Facturacion (FK → Pedido, FK → Factura)
 # ============================================================
-class Facturacion(SoftDeleteModel):
+class Facturacion(models.Model):
     idMovimiento = models.AutoField(primary_key=True)
     tipo = models.CharField(max_length=50)
     monto = models.DecimalField(max_digits=10, decimal_places=2)
@@ -492,7 +436,7 @@ class Facturacion(SoftDeleteModel):
 # ============================================================
 # Caja (FK → Facturacion)
 # ============================================================
-class Caja(SoftDeleteModel):
+class Caja(models.Model):
     idCaja = models.AutoField(primary_key=True)
     fechaApertura = models.DateField()
     SaldoInicial = models.DecimalField(max_digits=10, decimal_places=2)
@@ -516,7 +460,7 @@ class Caja(SoftDeleteModel):
 # ============================================================
 # Notificacion
 # ============================================================
-class Notificacion(SoftDeleteModel):
+class Notificacion(models.Model):
     idNotificacion = models.AutoField(primary_key=True)
     mensaje = models.TextField()
     fecha = models.DateField()
@@ -533,7 +477,7 @@ class Notificacion(SoftDeleteModel):
 # ============================================================
 # Reporte
 # ============================================================
-class Reporte(SoftDeleteModel):
+class Reporte(models.Model):
     idReporte = models.AutoField(primary_key=True)
     fechaGeneracion = models.DateField()
     tipo = models.CharField(max_length=50)

@@ -10,15 +10,17 @@ from esquemas.inventario import (
     CategoriaSchema, CategoriaResponse,
     ProveedorSchema, ProveedorResponse,
     ProductoCreate, ProductoUpdate, ProductoResponse,
-    EntradaProductoCreate, EntradaProductoResponse, PrediccionResponse,
+    EntradaProductoCreate, EntradaProductoResponse,
+    MovimientoInventarioResponse,
 )
-from crud.predicciones import predecir_stock
 from crud.inventario import (
     crear_categoria, crear_proveedor,
     crear_producto, actualizar_producto, formatear_producto,
     registrar_entrada, formatear_entrada,
 )
-from modelos.models import Categoria, Proveedor, Producto, EntradaProducto
+from modelos.models import (
+    Categoria, Proveedor, Producto, EntradaProducto, MovimientoInventario,
+)
 from rutas.auth import AuthBearer
 
 inventario_router = Router()
@@ -36,45 +38,53 @@ def listar_categorias(request):
 def agregar_categoria(request, datos: CategoriaSchema):
     verificar_admin(request)
     if Categoria.objects.filter(codigo=datos.codigo).exists():
-        raise HttpError(400, f"Ya existe una categoría activa con el código '{datos.codigo}'.")
+        raise HttpError(400, f"Ya existe una categoría con el código '{datos.codigo}'.")
     return crear_categoria(datos)
-
-@inventario_router.delete("/categorias/{codigo}", auth=AuthBearer())
-def eliminar_categoria(request, codigo: str):
-    verificar_admin(request)
-    try:
-        cat = Categoria.objects.get(codigo=codigo)
-        cat.delete()
-        return {"success": True, "message": "Categoría eliminada lógicamente"}
-    except Categoria.DoesNotExist:
-        raise HttpError(404, "Categoría no encontrada")
 
 # ==================== PROVEEDORES ====================
 @inventario_router.get("/proveedores", response=List[ProveedorResponse], auth=AuthBearer())
 def listar_proveedores(request):
-    return Proveedor.objects.all()
+    return Proveedor.objects.filter(eliminado=False)
 
 @inventario_router.post("/proveedores", response=ProveedorResponse, auth=AuthBearer())
 def agregar_proveedor(request, datos: ProveedorSchema):
     verificar_admin(request)
     if Proveedor.objects.filter(nit=datos.nit).exists():
-        raise HttpError(400, f"Ya existe un proveedor activo con el NIT '{datos.nit}'.")
+        raise HttpError(400, f"Ya existe un proveedor con el NIT '{datos.nit}'.")
     return crear_proveedor(datos)
 
-@inventario_router.delete("/proveedores/{nit}", auth=AuthBearer())
-def eliminar_proveedor(request, nit: str):
+@inventario_router.put("/proveedores/{id}", response=ProveedorResponse, auth=AuthBearer())
+def editar_proveedor(request, id: str, datos: ProveedorSchema):
     verificar_admin(request)
     try:
-        prov = Proveedor.objects.get(nit=nit)
-        prov.delete()
-        return {"success": True, "message": "Proveedor eliminado lógicamente"}
+        proveedor = Proveedor.objects.get(nit=id, eliminado=False)
+    except Proveedor.DoesNotExist:
+        raise HttpError(404, "Proveedor no encontrado")
+
+    if datos.nit != proveedor.nit:
+        raise HttpError(400, "El NIT del proveedor no se puede cambiar.")
+
+    proveedor.nombre = datos.nombre
+    proveedor.telefono = datos.telefono
+    proveedor.correo = datos.correo
+    proveedor.save(update_fields=["nombre", "telefono", "correo"])
+    return proveedor
+
+@inventario_router.delete("/proveedores/{id}", auth=AuthBearer())
+def eliminar_proveedor(request, id: str):
+    verificar_admin(request)
+    try:
+        proveedor = Proveedor.objects.get(nit=id, eliminado=False)
+        proveedor.eliminado = True
+        proveedor.save(update_fields=["eliminado"])
+        return {"success": True}
     except Proveedor.DoesNotExist:
         raise HttpError(404, "Proveedor no encontrado")
 
 # ==================== PRODUCTOS ====================
 @inventario_router.get("/productos", response=List[ProductoResponse], auth=AuthBearer())
 def listar_productos(request):
-    return [formatear_producto(p) for p in Producto.objects.filter(es_insumo=True).order_by("nombre")]
+    return [formatear_producto(p) for p in Producto.objects.filter(es_insumo=True, eliminado=False).order_by("nombre")]
 
 @inventario_router.post("/productos", response=ProductoResponse, auth=AuthBearer())
 def agregar_producto(request, datos: ProductoCreate):
@@ -99,6 +109,7 @@ def agregar_producto(request, datos: ProductoCreate):
 def editar_producto(request, id: str, datos: ProductoUpdate):
     verificar_admin(request)
     try:
+        Producto.objects.get(dni_producto=id, eliminado=False)
         prod = actualizar_producto(id, datos)
         return formatear_producto(prod)
     except Producto.DoesNotExist:
@@ -112,7 +123,9 @@ def editar_producto(request, id: str, datos: ProductoUpdate):
 def eliminar_producto(request, id: str):
     verificar_admin(request)
     try:
-        Producto.objects.get(dni_producto=id).delete()
+        producto = Producto.objects.get(dni_producto=id, eliminado=False)
+        producto.eliminado = True
+        producto.save(update_fields=["eliminado"])
         return {"success": True}
     except Producto.DoesNotExist:
         raise HttpError(404, "Producto no encontrado")
@@ -134,26 +147,30 @@ def registrar_nueva_entrada(request, datos: EntradaProductoCreate):
     except Proveedor.DoesNotExist:
         raise HttpError(404, "Proveedor no encontrado")
 
-# ==================== PREDICCIONES ====================
-@inventario_router.get("/predicciones", response=List[PrediccionResponse], auth=AuthBearer())
-def listar_predicciones(request, horizonte: int = 7, historial: int = 56):
-    """Consumo proyectado, días de stock restantes y cantidad sugerida a pedir por insumo."""
+# ==================== MOVIMIENTOS DE INVENTARIO ====================
+@inventario_router.get(
+    "/movimientos",
+    response=List[MovimientoInventarioResponse],
+    auth=AuthBearer(),
+)
+def listar_movimientos_inventario(request):
     verificar_admin(request)
-    if not (1 <= horizonte <= 60) or not (14 <= historial <= 365):
-        raise HttpError(400, "horizonte debe estar entre 1 y 60 días e historial entre 14 y 365 días.")
-    return predecir_stock(horizonte=horizonte, historial=historial)
-
-# ==================== GOOGLE SHEETS ====================
-@inventario_router.post("/sincronizar-sheets", auth=AuthBearer())
-def sincronizar_hoja_stock(request):
-    verificar_admin(request)
-    from crud.sheets import sincronizar_stock, SheetsConfigError
-    try:
-        return sincronizar_stock()
-    except SheetsConfigError as e:
-        raise HttpError(503, str(e))
-    except Exception as e:
-        raise HttpError(502, f"No se pudo actualizar Google Sheets: {e}")
+    movimientos = MovimientoInventario.objects.filter(
+        tipo=MovimientoInventario.Tipo.SALIDA
+    ).select_related("producto", "pedido")
+    return [
+        {
+            "idMovimiento": movimiento.idMovimiento,
+            "fecha": movimiento.fecha,
+            "tipo": "Salida (stock)",
+            "cantidad": movimiento.cantidad,
+            "motivo": "Venta" if movimiento.pedido_id else "Salida de inventario al menú",
+            "producto_id": movimiento.producto_id,
+            "producto_nombre": movimiento.producto.nombre,
+            "pedido_id": movimiento.pedido_id,
+        }
+        for movimiento in movimientos
+    ]
 
 # ==================== REPORTE EXCEL ====================
 @inventario_router.get("/reporte/excel", auth=AuthBearer())
@@ -166,7 +183,7 @@ def exportar_reporte_excel(request):
     
     ws.append(["DNI Producto", "Nombre", "Categoria", "Precio", "Stock Actual"])
     
-    productos = Producto.objects.all().order_by('nombre')
+    productos = Producto.objects.filter(eliminado=False).order_by('nombre')
     for p in productos:
         categoria_nombre = p.categoria.nombre if p.categoria else "Sin categoria"
         ws.append([p.dni_producto, p.nombre, categoria_nombre, float(p.precio), p.stock])
