@@ -10,22 +10,49 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 
+import os
 from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
+from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+# Carga backend/.env en desarrollo local (en Render predominan las variables de entorno del panel)
+load_dotenv(BASE_DIR / ".env")
 
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-%y&hx!k=wfm*m87sg7tr5zjj-nj1p-s@3o-@-&@97y0nbg5h+z'
+SECRET_KEY = os.getenv(
+    "SECRET_KEY",
+    "django-insecure-%y&hx!k=wfm*m87sg7tr5zjj-nj1p-s@3o-@-&@97y0nbg5h+z",
+)
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = os.getenv("DEBUG", "True").strip().lower() in ("true", "1", "yes")
 
-ALLOWED_HOSTS = []
+_allowed_hosts_env = [h.strip() for h in os.getenv("ALLOWED_HOSTS", "").split(",") if h.strip()]
+_render_hostname = os.getenv("RENDER_EXTERNAL_HOSTNAME", "").strip()
+ALLOWED_HOSTS = list(dict.fromkeys([
+    "localhost",
+    "127.0.0.1",
+    ".onrender.com",
+    *([_render_hostname] if _render_hostname else []),
+    *_allowed_hosts_env,
+]))
+
+_csrf_origins_env = [o.strip() for o in os.getenv("CSRF_TRUSTED_ORIGINS", "").split(",") if o.strip()]
+CSRF_TRUSTED_ORIGINS = list(dict.fromkeys([
+    "https://*.onrender.com",
+    "https://*.vercel.app",
+    *([f"https://{_render_hostname}"] if _render_hostname else []),
+    *_csrf_origins_env,
+]))
+
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 
 # Application definition
@@ -75,12 +102,6 @@ WSGI_APPLICATION = 'core.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/6.0/ref/settings/#databases
 
-import os
-from urllib.parse import parse_qs, unquote, urlparse
-from dotenv import load_dotenv
-
-load_dotenv(BASE_DIR / ".env")
-
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 
 if DATABASE_URL:
@@ -124,7 +145,19 @@ else:
         }
     }
 
-CORS_ALLOW_ALL_ORIGINS = True
+_cors_origins_env = [o.strip() for o in os.getenv("CORS_ALLOWED_ORIGINS", "").split(",") if o.strip()]
+if _cors_origins_env:
+    CORS_ALLOW_ALL_ORIGINS = False
+    CORS_ALLOWED_ORIGINS = list(dict.fromkeys([
+        "http://localhost:5173",
+        "http://localhost:5174",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:5174",
+        *_cors_origins_env,
+    ]))
+else:
+    CORS_ALLOW_ALL_ORIGINS = True
+
 CORS_EXPOSE_HEADERS = ["Content-Disposition"]
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
@@ -164,6 +197,7 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.0/howto/static-files/
 
 STATIC_URL = 'static/'
+STATIC_ROOT = BASE_DIR / 'staticfiles'
 
 # Configuración del servidor de correo electrónico (SMTP con fallback automático a consola)
 EMAIL_HOST = 'smtp.gmail.com'

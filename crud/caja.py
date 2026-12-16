@@ -394,8 +394,10 @@ def calcular_desglose_factura(factura: Factura):
 
 
 def _resolver_ruta_logo() -> Path | None:
-    proyecto_root = Path(__file__).resolve().parent.parent.parent
+    backend_dir = Path(__file__).resolve().parent.parent
+    proyecto_root = backend_dir.parent
     candidatos = [
+        backend_dir / "core" / "assets" / "logo_morado_recortado.png",
         proyecto_root / "frontend" / "src" / "assets" / "logo_morado_recortado.png",
         proyecto_root / "frontend" / "src" / "assets" / "logo_morado.png",
         proyecto_root / "frontend" / "public" / "logo_morado.png",

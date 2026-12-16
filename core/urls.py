@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.http import JsonResponse
 from django.urls import path
 from ninja import NinjaAPI
 from rutas.auth import router as auth_router
@@ -28,7 +29,13 @@ api.add_router("/facturacion", facturacion_router)
 api.add_router("/configuracion", configuracion_router)
 api.add_router("/papelera", papelera_router)
 
+def health_check(request):
+    return JsonResponse({"status": "ok", "service": "Proyecto Querencia API"})
+
+
 urlpatterns = [
+    path("", health_check),
+    path("health/", health_check),
     path("admin/", admin.site.urls),
     path("api/", api.urls),
 ]
